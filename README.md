@@ -44,6 +44,30 @@ Every operator consumes and produces PyTorch tensors **in place** — no host ro
 pip install -U conquer3d
 ```
 
+If you get errors about CUDA mismatch, CUDA version, CUDA compatible, etc. Try the following:
+
+**For CONDA user**
+```bash
+export CUDA_HOME=$CONDA_PREFIX
+export PATH=$CONDA_PREFIX/bin:$PATH
+export LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$LD_LIBRARY_PATH
+
+export TORCH_CUDA_ARCH_LIST=$(python -c "import torch; print(';'.join(sorted(list({f'{v[0]}.{v[1]}' for v in [torch.cuda.get_device_capability(i) for i in range(torch.cuda.device_count())]}))))")
+
+pip install -U conquer3d --no-build-isolation
+```
+
+**For Pyenv user**
+```bash
+export CUDA_HOME=/usr/local/cuda   # the system CUDA toolkit whose version matches torch.version.cuda
+export PATH=$CUDA_HOME/bin:$PATH
+export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$LD_LIBRARY_PATH
+
+export TORCH_CUDA_ARCH_LIST=$(python -c "import torch; print(';'.join(sorted(list({f'{v[0]}.{v[1]}' for v in [torch.cuda.get_device_capability(i) for i in range(torch.cuda.device_count())]}))))")
+
+pip install -U conquer3d --no-build-isolation
+```
+
 ```python
 import torch
 from conquer3d.data_structure import create_voxel_grid
