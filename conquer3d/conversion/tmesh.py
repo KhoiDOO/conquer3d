@@ -21,7 +21,9 @@ def tmesh2voxel(
     device: str = 'cuda',
     show_progress: bool = True,
     sign_mode: int = 2,
-    return_occ: bool = False
+    return_occ: bool = False,
+    dilation_radius: int = 2,
+    cavity_max_voxels: int = -1
 ) -> Union[
     Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
     Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
@@ -46,10 +48,15 @@ def tmesh2voxel(
             - 4: Hybrid WN + pseudonormals.
             - 5: Coarse-to-Fine (CF) Hierarchical Volumetric Flood Fill (< 10 MB VRAM).
             - 6: Band flood fill that seals holes narrower than the dilation (memory like 5).
-              The mesh must lie at least 4 grid spacings inside `grid_min`/`grid_max`.
+              The mesh must lie at least `dilation_radius + 2` grid spacings inside `grid_min`/`grid_max`.
         return_occ (bool, optional): If True, additionally returns binary occupancy defined as
             `sdfs < 0`. Points exactly on the surface classify as outside, and occupancy is exactly
             as reliable as the sign produced by `sign_mode`. Defaults to False.
+        dilation_radius (int, optional): Chebyshev dilation radius in grid spacings for `sign_mode=6`.
+            Defaults to 2.
+        cavity_max_voxels (int, optional): Largest interior component (in vertices) released for
+            resolution in `sign_mode=6`; -1 selects `(2 * dilation_radius + 1) ** 3` and 0 disables
+            the release. Defaults to -1.
 
     Returns:
         Union[
@@ -79,7 +86,7 @@ def tmesh2voxel(
     elif sign_mode == 5:
         tm.build_flood_fill_cf_data(grid_min, grid_max, res_list)
     elif sign_mode == 6:
-        tm.build_flood_fill_band_data(grid_min, grid_max, res_list)
+        tm.build_flood_fill_band_data(grid_min, grid_max, res_list, dilation_radius, cavity_max_voxels)
     if sign_mode in [2, 4]:
         tm.compute_triangle_normals()
         tm.compute_vertex_normals(1)
@@ -120,7 +127,9 @@ def tmesh2sparse(
     normal_mode: int = 0,
     drop_empty_vertex_voxels: bool = False,
     return_sdf: bool = True,
-    return_occ: bool = False
+    return_occ: bool = False,
+    dilation_radius: int = 2,
+    cavity_max_voxels: int = -1
 ) -> Union[
     Tuple[torch.Tensor, torch.Tensor],
     Tuple[torch.Tensor, torch.Tensor, torch.Tensor],
@@ -148,7 +157,7 @@ def tmesh2sparse(
             - 4: Hybrid WN + pseudonormals.
             - 5: Coarse-to-Fine (CF) Hierarchical Volumetric Flood Fill (< 10 MB VRAM).
             - 6: Band flood fill that seals holes narrower than the dilation (memory like 5).
-              The mesh must lie at least 4 grid spacings inside `grid_min`/`grid_max`.
+              The mesh must lie at least `dilation_radius + 2` grid spacings inside `grid_min`/`grid_max`.
         pad (int, optional): Voxel layer dilation radius. Defaults to 0 (set `pad=1` for DMC / DC).
         return_normals (bool, optional): If True, returns surface normal vectors. Defaults to False.
         normal_mode (int, optional): Normal mode (0: face normals, 1: vertex normals, 2: displacement vector).
@@ -160,6 +169,11 @@ def tmesh2sparse(
             `return_sdf=False` it is silently ignored, since occupancy is undefined without a signed
             field. Points exactly on the surface classify as outside, and occupancy is exactly as
             reliable as the sign produced by `sign_mode`. Defaults to False.
+        dilation_radius (int, optional): Chebyshev dilation radius in grid spacings for `sign_mode=6`.
+            Defaults to 2.
+        cavity_max_voxels (int, optional): Largest interior component (in vertices) released for
+            resolution in `sign_mode=6`; -1 selects `(2 * dilation_radius + 1) ** 3` and 0 disables
+            the release. Defaults to -1.
 
     Returns:
         Union[
@@ -218,7 +232,7 @@ def tmesh2sparse(
     elif sign_mode == 5:
         tm.build_flood_fill_cf_data(grid_min, grid_max, res_list)
     elif sign_mode == 6:
-        tm.build_flood_fill_band_data(grid_min, grid_max, res_list)
+        tm.build_flood_fill_band_data(grid_min, grid_max, res_list, dilation_radius, cavity_max_voxels)
     if sign_mode in [2, 4]:
         tm.compute_triangle_normals()
         tm.compute_vertex_normals(1)
@@ -258,7 +272,9 @@ def tmesh2voxelcloud(
     sign_mode: int = 2,
     return_normals: bool = False,
     normal_mode: int = 0,
-    return_occ: bool = False
+    return_occ: bool = False,
+    dilation_radius: int = 2,
+    cavity_max_voxels: int = -1
 ) -> Union[
     Tuple[torch.Tensor, torch.Tensor, torch.Tensor],
     Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
@@ -277,14 +293,21 @@ def tmesh2voxelcloud(
         chunk_size (int, optional): Chunk size for batch SDF querying. Defaults to 5,000,000.
         device (str, optional): Computation device. Defaults to `'cuda'`.
         show_progress (bool, optional): Whether to display a progress bar. Defaults to True.
-        sign_mode (int, optional): Sign evaluation mode (0: Ray casting, 1: FWN, 2: Pseudonormals, 5: CF Flood Fill,
-            6: Band Flood Fill).
+        sign_mode (int, optional): Sign evaluation mode (0: Ray casting, 1: FWN, 2: Pseudonormals,
+            3: Dense Flood Fill, 4: Hybrid WN + pseudonormals, 5: CF Flood Fill, 6: Band Flood Fill).
+            For `sign_mode=6`, the mesh must lie at least `dilation_radius + 2` grid spacings inside
+            `grid_min`/`grid_max`.
         return_normals (bool, optional): If True, returns surface normal vectors. Defaults to False.
         normal_mode (int, optional): Normal mode (0: face normals, 1: vertex normals, 2: displacement vector).
         return_occ (bool, optional): If True, additionally returns binary occupancy defined as
             `sdfs < 0`, placed immediately after `sdfs`. Points exactly on the surface classify as
             outside, and occupancy is exactly as reliable as the sign produced by `sign_mode`.
             Defaults to False.
+        dilation_radius (int, optional): Chebyshev dilation radius in grid spacings for `sign_mode=6`.
+            Defaults to 2.
+        cavity_max_voxels (int, optional): Largest interior component (in vertices) released for
+            resolution in `sign_mode=6`; -1 selects `(2 * dilation_radius + 1) ** 3` and 0 disables
+            the release. Defaults to -1.
 
     Returns:
         Union[
@@ -330,6 +353,12 @@ def tmesh2voxelcloud(
             return head + (grid_normals,)
         return head
 
+    if sign_mode == 3:
+        tm.build_flood_fill_data(grid_min, grid_max, res_list)
+    elif sign_mode == 5:
+        tm.build_flood_fill_cf_data(grid_min, grid_max, res_list)
+    elif sign_mode == 6:
+        tm.build_flood_fill_band_data(grid_min, grid_max, res_list, dilation_radius, cavity_max_voxels)
     if sign_mode in [2, 4]:
         tm.compute_triangle_normals()
         tm.compute_vertex_normals(1)
